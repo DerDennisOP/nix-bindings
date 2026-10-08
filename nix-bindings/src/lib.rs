@@ -115,7 +115,7 @@ pub use store::{CopyPathOptions, Derivation, Store, StorePath};
 
 #[cfg(feature = "expr")] pub use attrs::AttrIterator;
 #[cfg(feature = "expr")]
-pub use eval::{EvalState, EvalStateBuilder, EvalStats};
+pub use eval::{EvalState, EvalStateBuilder, EvalStats, RealiseHook};
 #[cfg(feature = "expr")] pub use lists::ListIterator;
 #[cfg(feature = "expr")] pub use value::{Value, ValueType};
 #[cfg(feature = "expr")] pub use value_ops::NixValueOps;
