@@ -29,6 +29,20 @@ extern "C" {
 nix_err nix_eval_state_allow_path(nix_c_context *context, EvalState *state,
                                   const char *str);
 
+/**
+ * @brief Change restrict-eval or allowed-uris on an evaluator that the caller already built.
+ *
+ * URI checks read both settings, so later evaluations pick up the change. Use nix_eval_state_builder_set_setting for other settings.
+ *
+ * @param[out] context Optional. Error details go in this parameter.
+ * @param[in] state Evaluation state to change settings on.
+ * @param[in] key "restrict-eval" or "allowed-uris".
+ * @param[in] value Setting value.
+ * @return NIX_OK on success, NIX_ERR_KEY for any other key and otherwise a nix_err with failure details.
+ */
+nix_err nix_eval_state_set_setting(nix_c_context *context, EvalState *state,
+                                   const char *key, const char *value);
+
 #ifdef __cplusplus
 }
 #endif

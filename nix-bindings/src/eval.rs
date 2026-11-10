@@ -642,6 +642,33 @@ impl EvalState {
     }
   }
 
+  /// Change `"restrict-eval"` or `"allowed-uris"` on this built evaluator. Nix
+  /// can read both on every URI check, so the change can take effect on the
+  /// next evaluation.
+  ///
+  /// Use [`EvalStateBuilder::set_setting`] for all other setting keys.
+  ///
+  /// # Errors
+  ///
+  /// Other setting keys return [`Error::KeyNotFound`].
+  #[cfg(feature = "shim")]
+  pub fn set_evaluator_setting(&self, key: &str, value: &str) -> Result<()> {
+    let key_c = CString::new(key)?;
+    let value_c = CString::new(value)?;
+    // SAFETY: context, state and strings are valid.
+    unsafe {
+      check_err(
+        self.context.as_ptr(),
+        sys::nix_eval_state_set_setting(
+          self.context.as_ptr(),
+          self.inner.as_ptr(),
+          key_c.as_ptr(),
+          value_c.as_ptr(),
+        ),
+      )
+    }
+  }
+
   /// Create a Nix list value from a slice of values.
   ///
   /// # Errors
@@ -1037,6 +1064,50 @@ mod tests {
       .unwrap_err();
 
     assert!(err.to_string().contains("no route to x"), "{err}");
+  }
+
+  #[test]
+  #[serial]
+  #[cfg(feature = "shim")]
+  fn a_built_evaluator_switches_its_uri_restriction() {
+    let state =
+      state_with_fetch_hook(Box::new(|_| Err("no route to x".to_owned())));
+    let fetch_error = || {
+      state
+        .eval_from_string(UNREACHABLE_TREE, "<eval>")
+        .unwrap_err()
+        .to_string()
+    };
+
+    state
+      .set_evaluator_setting("restrict-eval", "true")
+      .unwrap();
+    assert!(fetch_error().contains("forbidden in restricted mode"));
+
+    state
+      .set_evaluator_setting("allowed-uris", "http://127.0.0.1:1")
+      .unwrap();
+    assert!(fetch_error().contains("no route to x"));
+
+    state.set_evaluator_setting("allowed-uris", "").unwrap();
+    state
+      .set_evaluator_setting("restrict-eval", "false")
+      .unwrap();
+    assert!(fetch_error().contains("no route to x"));
+  }
+
+  #[test]
+  #[serial]
+  #[cfg(feature = "shim")]
+  fn an_unknown_evaluator_setting_is_refused() {
+    let state =
+      state_with_fetch_hook(Box::new(|_| Err("no route to x".to_owned())));
+
+    let err = state
+      .set_evaluator_setting("no-such-setting", "1")
+      .unwrap_err();
+
+    assert!(matches!(err, Error::KeyNotFound(_)), "{err}");
   }
 
   #[test]
