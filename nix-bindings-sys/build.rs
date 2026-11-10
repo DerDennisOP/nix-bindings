@@ -27,6 +27,7 @@ fn main() {
   println!("cargo:rerun-if-changed=include/nix_api_flake_shim.h");
   println!("cargo:rerun-if-changed=src/wrappers/add_to_store.cc");
   println!("cargo:rerun-if-changed=src/wrappers/init_path.cc");
+  println!("cargo:rerun-if-changed=src/wrappers/eval_setting.cc");
   println!("cargo:rerun-if-changed=src/wrappers/flake.cc");
 
   // docs.rs has no Nix system libraries. Write empty bindings so the crate
@@ -177,6 +178,7 @@ fn main() {
 
     if env::var("CARGO_FEATURE_EXPR").is_ok() {
       cc_build.file("src/wrappers/init_path.cc");
+      cc_build.file("src/wrappers/eval_setting.cc");
       // init_path.cc calls into C++ libnixexpr (allowPath); force it onto the
       // link line so dependent crates that only use the C API still link.
       println!("cargo:rustc-link-lib=dylib=nixexpr");
