@@ -156,23 +156,19 @@ pub(crate) fn check_err(
   };
 
   // For NIX_ERR_NIX_ERROR, also try to get the richer info message.
-  let detail = if err == sys::nix_err_NIX_ERR_NIX_ERROR {
+  let (detail, name) = if err == sys::nix_err_NIX_ERR_NIX_ERROR {
     unsafe {
-      string_from_callback(|cb, ud| {
-        sys::nix_err_info_msg(std::ptr::null_mut(), ctx, cb, ud);
-      })
+      (
+        string_from_callback(|cb, ud| {
+          sys::nix_err_info_msg(std::ptr::null_mut(), ctx, cb, ud);
+        }),
+        string_from_callback(|cb, ud| {
+          sys::nix_err_name(std::ptr::null_mut(), ctx, cb, ud);
+        }),
+      )
     }
   } else {
-    None
-  };
-
-  // Decorate with the symbolic error name (e.g. "NixError", "Key",
-  // "Overflow") when the API exposes one for this code. Improves
-  // diagnostics when the message itself is empty or generic.
-  let name = unsafe {
-    string_from_callback(|cb, ud| {
-      sys::nix_err_name(std::ptr::null_mut(), ctx, cb, ud);
-    })
+    (None, None)
   };
 
   let base_message = detail
