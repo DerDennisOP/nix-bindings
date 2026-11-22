@@ -6,7 +6,7 @@
     forEachSystem = nixpkgs.lib.genAttrs systems;
     pkgsForEach = nixpkgs.legacyPackages;
     patchedNix = pkgs:
-      ((pkgs.nixVersions.nixComponents_2_35.appendPatches (
+      ((pkgs.nixVersions.nixComponents_2_36.appendPatches (
           map (patch: ./nix/patches + "/${patch}") (builtins.attrNames (builtins.readDir ./nix/patches))
         )).overrideScope (finalScope: prevScope: {withAWS = false;})).nix-everything;
   in {
