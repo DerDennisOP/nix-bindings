@@ -1,0 +1,143 @@
+From 9d22e1e5b950cf780fae4e791d909a8be36c8ff2 Mon Sep 17 00:00:00 2001
+From: Dennis Wuitz <dennish@wuitz.de>
+Date: Sat, 12 Dec 2026 14:08:40 +0100
+Subject: [PATCH] libstore: set cpu.weight of the build cgroup from a setting
+
+Add the build-cgroup-cpu-weight setting. Values from 1 to 10000 make
+the daemon write that value to cpu.weight after creation of the build
+cgroup. A client can then give some builds more CPU time than others.
+---
+ doc/manual/rl-next/build-cgroup-cpu-weight.md |  8 +++++
+ .../include/nix/store/local-settings.hh       | 14 +++++++++
+ .../linux/build/linux-derivation-builder.cc   |  1 +
+ src/libutil-tests/linux/cgroup.cc             | 30 +++++++++++++++++++
+ src/libutil/linux/cgroup.cc                   |  8 +++++
+ src/libutil/linux/include/nix/util/cgroup.hh  |  2 ++
+ 6 files changed, 63 insertions(+)
+ create mode 100644 doc/manual/rl-next/build-cgroup-cpu-weight.md
+
+diff --git a/doc/manual/rl-next/build-cgroup-cpu-weight.md b/doc/manual/rl-next/build-cgroup-cpu-weight.md
+new file mode 100644
+index 000000000..d0c96be21
+--- /dev/null
++++ b/doc/manual/rl-next/build-cgroup-cpu-weight.md
+@@ -0,0 +1,8 @@
++---
++synopsis: "Set the CPU weight of build cgroups"
++---
++
++The daemon can write a weight to `cpu.weight` of each build cgroup with the new setting `build-cgroup-cpu-weight`.
++The kernel can give more CPU time to builds with a higher weight during CPU contention.
++Clients such as CI servers can pass this setting for each build. An example is `--option build-cgroup-cpu-weight 400`.
++The default value of 0 is the same as the kernel default of 100.
+diff --git a/src/libstore/include/nix/store/local-settings.hh b/src/libstore/include/nix/store/local-settings.hh
+index 8f1ad682d..d19f329e0 100644
+--- a/src/libstore/include/nix/store/local-settings.hh
++++ b/src/libstore/include/nix/store/local-settings.hh
+@@ -349,6 +349,20 @@ public:
+           Cgroups are required and enabled automatically for derivations
+           that require the `uid-range` system feature.
+         )"};
++
++    Setting<uint64_t> buildCgroupCpuWeight{
++        this,
++        0,
++        "build-cgroup-cpu-weight",
++        R"(
++          Set the CPU weight that the daemon can write to the ``cpu.weight``
++          file of each build cgroup, from 1 to 10000. The kernel can
++          distribute CPU time between competing cgroups in proportion to
++          their weights. The default is 100. Values of 0 select the kernel
++          default. This setting can only affect builds that run inside
++          cgroups (see ``use-cgroups``) and only when the ``cpu`` controller
++          is available in the daemon's cgroup.
++        )"};
+ #endif
+ 
+     Setting<SandboxMode> sandboxMode{
+diff --git a/src/libstore/linux/build/linux-derivation-builder.cc b/src/libstore/linux/build/linux-derivation-builder.cc
+index 36d8f558a..90fbe6e2e 100644
+--- a/src/libstore/linux/build/linux-derivation-builder.cc
++++ b/src/libstore/linux/build/linux-derivation-builder.cc
+@@ -517,6 +517,7 @@ void ChrootLinuxDerivationBuilder::prepareSandbox()
+     if (cgroup) {
+         if (mkdir(cgroup->c_str(), 0755) != 0)
+             throw SysError("creating cgroup %s", PathFmt(*cgroup));
++        linux::setCgroupCpuWeight(*cgroup, store->getLocalSettings().buildCgroupCpuWeight);
+         chownToBuilder(*cgroup);
+         chownToBuilder(*cgroup / "cgroup.procs");
+         chownToBuilder(*cgroup / "cgroup.threads");
+diff --git a/src/libutil-tests/linux/cgroup.cc b/src/libutil-tests/linux/cgroup.cc
+index a4b165bd0..db70bf0ba 100644
+--- a/src/libutil-tests/linux/cgroup.cc
++++ b/src/libutil-tests/linux/cgroup.cc
+@@ -56,4 +56,34 @@ TEST(getCgroupStats, missingFilesMeanUnknown)
+     EXPECT_EQ(stats.oomKills, std::nullopt);
+ }
+ 
++TEST(setCgroupCpuWeight, writesTheWeight)
++{
++    auto cgroup = createTempDir();
++    AutoDelete delCgroup(cgroup, /*recursive=*/true);
++
++    writeFile(cgroup / "cpu.weight", "");
++
++    setCgroupCpuWeight(cgroup, 400);
++
++    EXPECT_EQ(readFile(cgroup / "cpu.weight"), "400");
++}
++
++TEST(setCgroupCpuWeight, leavesTheDefault)
++{
++    auto cgroup = createTempDir();
++    AutoDelete delCgroup(cgroup, /*recursive=*/true);
++
++    writeFile(cgroup / "cpu.weight", "");
++
++    setCgroupCpuWeight(cgroup, 0);
++
++    EXPECT_EQ(readFile(cgroup / "cpu.weight"), "");
++
++    auto cgroupWithoutCpuWeight = createTempDir();
++    AutoDelete delCgroupWithoutCpuWeight(cgroupWithoutCpuWeight, /*recursive=*/true);
++
++    EXPECT_NO_THROW(setCgroupCpuWeight(cgroupWithoutCpuWeight, 400));
++    EXPECT_FALSE(pathExists(cgroupWithoutCpuWeight / "cpu.weight"));
++}
++
+ } // namespace nix::linux
+diff --git a/src/libutil/linux/cgroup.cc b/src/libutil/linux/cgroup.cc
+index 2a97e303e..183a58d55 100644
+--- a/src/libutil/linux/cgroup.cc
++++ b/src/libutil/linux/cgroup.cc
+@@ -104,6 +104,14 @@ CgroupStats getCgroupStats(const std::filesystem::path & cgroup)
+     return stats;
+ }
+ 
++void setCgroupCpuWeight(const std::filesystem::path & cgroup, uint64_t weight)
++{
++    auto cpuWeightPath = cgroup / "cpu.weight";
++    if (weight == 0 || !pathExists(cpuWeightPath))
++        return;
++    writeFile(cpuWeightPath, std::to_string(weight));
++}
++
+ static CgroupStats destroyCgroup(const std::filesystem::path & cgroup, bool returnStats)
+ {
+     if (!pathExists(cgroup))
+diff --git a/src/libutil/linux/include/nix/util/cgroup.hh b/src/libutil/linux/include/nix/util/cgroup.hh
+index 335d61051..a2d6cb8b6 100644
+--- a/src/libutil/linux/include/nix/util/cgroup.hh
++++ b/src/libutil/linux/include/nix/util/cgroup.hh
+@@ -25,6 +25,8 @@ struct CgroupStats
+  */
+ CgroupStats getCgroupStats(const std::filesystem::path & cgroup);
+ 
++void setCgroupCpuWeight(const std::filesystem::path & cgroup, uint64_t weight);
++
+ /**
+  * Destroy the cgroup denoted by 'path'. The postcondition is that
+  * 'path' does not exist, and thus any processes in the cgroup have
+-- 
+2.56.1
+
